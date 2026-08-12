@@ -1,0 +1,15 @@
+[project]
+name = "theorem-dependency-graph"
+version = "0.1.0"
+description = "Render reusable theorem dependency graph specifications with TikZ"
+requires-python = ">=3.13"
+dependencies = [
+    "tikz-python>=0.0.6",
+]
+
+[project.scripts]
+theorem-dependency-graph = "theorem_dependency_graph.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

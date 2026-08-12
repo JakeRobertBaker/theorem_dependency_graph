@@ -1,0 +1,23 @@
+version = 1
+revision = 3
+requires-python = ">=3.13"
+
+[[package]]
+name = "theorem-dependency-graph"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "tikz-python" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "tikz-python", specifier = ">=0.0.6" }]
+
+[[package]]
+name = "tikz-python"
+version = "0.0.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/1a/84/e36be4d51dedef5ad126be5e6d2e437d7a78bce33e0b6926cced33e3b06f/tikz_python-0.0.6.tar.gz", hash = "sha256:b96cc37fd4635b5a8f21cf1b1211a9142c7a79828664bdb901459edf35d815cb", size = 29077, upload-time = "2025-04-16T23:14:32.386Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a2/f1/0e716da388e6ba4f253d1320a96b097905529417517e8ea9e4d3ef17059b/tikz_python-0.0.6-py3-none-any.whl", hash = "sha256:9bcd73ad6ae07504a287bffaee209d2aa068a762f5280b4812a8beb64f1dc8b8", size = 33197, upload-time = "2025-04-16T23:14:31.052Z" },
+]
