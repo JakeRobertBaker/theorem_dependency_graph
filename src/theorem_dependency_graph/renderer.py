@@ -1,52 +1,16 @@
-"""Build fixed-layout, variant-aware theorem graphs with tikz-python."""
+"""Build backend-neutral, variant-aware theorem graphs with tikz-python."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
-import tomllib
-from typing import Any
 
 from tikzpy import TikzPicture
 
-
-@dataclass(frozen=True)
-class NodeSpec:
-    identifier: str
-    position: tuple[float, float]
-    title: str
-    statement: str
-    options: str = ""
-
-
-@dataclass(frozen=True)
-class EdgeSpec:
-    source: str
-    target: str
-    label: str
-    variants: frozenset[str]
-    start_offset: tuple[float, float] = (0.0, 0.0)
-    end_offset: tuple[float, float] = (0.0, 0.0)
-    controls: tuple[tuple[float, float], ...] = ()
-    options: str = ""
-    label_options: str = ""
-
-
-@dataclass(frozen=True)
-class GraphSpec:
-    name: str
-    title: str
-    variants: tuple[str, ...]
-    bounds: tuple[float, float, float, float]
-    tikz_options: str
-    node_options: str
-    edge_options: str
-    label_options: str
-    nodes: tuple[NodeSpec, ...]
-    edges: tuple[EdgeSpec, ...]
+from theorem_dependency_graph.layout import EdgeGeometry, GraphGeometry, compute_layout
+from theorem_dependency_graph.model import EdgeSpec, GraphSpec, NodeSpec, load_spec
 
 
 DOCUMENT_TEMPLATE = r"""\documentclass[tikz,border=2pt]{standalone}
@@ -61,148 +25,90 @@ __TIKZ_CODE__\end{document}
 """
 
 
-def _pair(value: Any, context: str) -> tuple[float, float]:
-    if not isinstance(value, list) or len(value) != 2:
-        raise ValueError(f"{context} must contain exactly two numbers")
-    return float(value[0]), float(value[1])
-
-
 def _join_options(*values: str) -> str:
     return ", ".join(value.strip(" ,") for value in values if value.strip(" ,"))
 
 
-def load_spec(path: Path) -> GraphSpec:
-    """Load and validate a TOML graph specification."""
-    with path.open("rb") as file:
-        data = tomllib.load(file)
+def _point(point: tuple[float, float]) -> str:
+    return f"({point[0]:.6f},{point[1]:.6f})"
 
-    graph = data.get("graph", {})
-    styles = data.get("styles", {})
-    variants = tuple(graph.get("variants", ()))
-    if not variants or len(set(variants)) != len(variants):
-        raise ValueError("graph.variants must contain unique variant names")
 
-    raw_bounds = graph.get("bounds")
-    if not isinstance(raw_bounds, list) or len(raw_bounds) != 4:
-        raise ValueError("graph.bounds must be [x_min, y_min, x_max, y_max]")
-    bounds = tuple(float(value) for value in raw_bounds)
-    if bounds[0] >= bounds[2] or bounds[1] >= bounds[3]:
-        raise ValueError("graph.bounds minima must be smaller than maxima")
-
-    nodes: list[NodeSpec] = []
-    identifiers: set[str] = set()
-    for index, raw_node in enumerate(data.get("nodes", ())):
-        identifier = str(raw_node["id"])
-        if identifier in identifiers:
-            raise ValueError(f"duplicate node id: {identifier}")
-        identifiers.add(identifier)
-        nodes.append(
-            NodeSpec(
-                identifier=identifier,
-                position=_pair(raw_node["position"], f"nodes[{index}].position"),
-                title=str(raw_node["title"]),
-                statement=str(raw_node["statement"]),
-                options=str(raw_node.get("options", "")),
+def _elk_path(geometry: EdgeGeometry, options: str) -> str:
+    if geometry.spline:
+        segments = [_point(geometry.points[0])]
+        for index in range(1, len(geometry.points), 3):
+            segments.append(
+                " .. controls "
+                f"{_point(geometry.points[index])} and "
+                f"{_point(geometry.points[index + 1])} .. "
+                f"{_point(geometry.points[index + 2])}"
             )
-        )
-    if not nodes:
-        raise ValueError("a graph must contain at least one node")
-
-    edges: list[EdgeSpec] = []
-    for index, raw_edge in enumerate(data.get("edges", ())):
-        source = str(raw_edge["source"])
-        target = str(raw_edge["target"])
-        if source not in identifiers or target not in identifiers:
-            raise ValueError(
-                f"edges[{index}] references unknown nodes: {source} -> {target}"
-            )
-        edge_variants = frozenset(raw_edge.get("variants", variants))
-        unknown_variants = edge_variants.difference(variants)
-        if unknown_variants:
-            names = ", ".join(sorted(unknown_variants))
-            raise ValueError(f"edges[{index}] uses unknown variants: {names}")
-        controls = tuple(
-            _pair(control, f"edges[{index}].controls")
-            for control in raw_edge.get("controls", ())
-        )
-        if len(controls) not in (0, 2):
-            raise ValueError(f"edges[{index}].controls must contain zero or two points")
-        edges.append(
-            EdgeSpec(
-                source=source,
-                target=target,
-                label=str(raw_edge.get("label", "")),
-                variants=edge_variants,
-                start_offset=_pair(
-                    raw_edge.get("start_offset", [0, 0]),
-                    f"edges[{index}].start_offset",
-                ),
-                end_offset=_pair(
-                    raw_edge.get("end_offset", [0, 0]),
-                    f"edges[{index}].end_offset",
-                ),
-                controls=controls,
-                options=str(raw_edge.get("options", "")),
-                label_options=str(raw_edge.get("label_options", "")),
-            )
-        )
-
-    return GraphSpec(
-        name=str(graph.get("name", path.stem)),
-        title=str(graph.get("title", path.stem)),
-        variants=variants,
-        bounds=bounds,  # type: ignore[arg-type]
-        tikz_options=str(graph.get("tikz_options", "")),
-        node_options=str(styles.get("node", "")),
-        edge_options=str(styles.get("edge", "")),
-        label_options=str(styles.get("label", "")),
-        nodes=tuple(nodes),
-        edges=tuple(edges),
-    )
+        path = "".join(segments)
+    else:
+        path = " -- ".join(_point(point) for point in geometry.points)
+    return rf"\draw[{options}] {path};"
 
 
-def build_picture(spec: GraphSpec, variant: str) -> TikzPicture:
-    """Create a TikzPicture while keeping layout independent of edge variants."""
+def _absolute_label_options(options: str) -> str:
+    """Remove path-relative placement keys from an absolute ELK label node."""
+    relative = {"above", "below", "left", "right", "sloped", "allow upside down"}
+    kept = []
+    for option in options.split(","):
+        stripped = option.strip()
+        if not stripped or stripped in relative or stripped.startswith("pos="):
+            continue
+        kept.append(stripped)
+    return ", ".join(kept)
+
+
+def build_picture(
+    spec: GraphSpec,
+    variant: str,
+    geometry: GraphGeometry | None = None,
+) -> TikzPicture:
+    """Create a TikzPicture from one shared full-graph layout."""
     if variant not in spec.variants:
         raise ValueError(f"unknown variant {variant!r}; choose from {spec.variants}")
 
+    geometry = geometry or compute_layout(spec)
     picture = TikzPicture(options=spec.tikz_options)
-    x_min, y_min, x_max, y_max = spec.bounds
+    x_min, y_min, x_max, y_max = geometry.bounds
     picture.add_command(
         rf"\path[use as bounding box] ({x_min},{y_min}) rectangle ({x_max},{y_max});"
     )
-    positions = {node.identifier: node.position for node in spec.nodes}
 
     # Draw arrows first so theorem boxes cleanly mask any line beneath them.
-    for edge in spec.edges:
+    for edge, edge_geometry in zip(spec.edges, geometry.edges, strict=True):
         if variant not in edge.variants:
             continue
-        source = positions[edge.source]
-        target = positions[edge.target]
-        start = (
-            source[0] + edge.start_offset[0],
-            source[1] + edge.start_offset[1],
-        )
-        end = (
-            target[0] + edge.end_offset[0],
-            target[1] + edge.end_offset[1],
-        )
-        line = picture.line(
-            start,
-            end,
-            options=_join_options(spec.edge_options, edge.options),
-            control_pts=list(edge.controls),
-        )
-        if edge.label:
-            line.add_node(
-                options=_join_options(spec.label_options, edge.label_options),
-                text=edge.label,
+        edge_options = _join_options(spec.edge_options, edge.options)
+        if spec.layout.routing == "manual":
+            line = picture.line(
+                edge_geometry.points[0],
+                edge_geometry.points[-1],
+                options=edge_options,
+                control_pts=list(edge_geometry.points[1:-1]),
             )
+            if edge.label:
+                line.add_node(
+                    options=_join_options(spec.label_options, edge.label_options),
+                    text=edge.label,
+                )
+        else:
+            picture.add_command(_elk_path(edge_geometry, edge_options))
+            if edge.label and edge_geometry.label_center is not None:
+                picture.node(
+                    edge_geometry.label_center,
+                    options=_absolute_label_options(
+                        _join_options(spec.label_options, edge.label_options)
+                    ),
+                    text=edge.label,
+                )
 
     for node in spec.nodes:
         content = rf"\textbf{{{node.title}}}\par\medskip {node.statement}"
         picture.node(
-            node.position,
+            geometry.nodes[node.identifier].center,
             options=_join_options(spec.node_options, node.options),
             text=content,
         )
@@ -245,9 +151,10 @@ def render_graph(
 
     latexmk = _require_command("latexmk") if not tex_only else ""
     dvisvgm = _require_command("dvisvgm") if not tex_only else ""
+    geometry = compute_layout(spec)
     outputs: list[Path] = []
     for variant in selected:
-        picture = build_picture(spec, variant)
+        picture = build_picture(spec, variant, geometry)
         stem = f"{spec.name}-{variant}"
         tex_path = output_dir / f"{stem}.tex"
         document = DOCUMENT_TEMPLATE.replace("__SOURCE_NAME__", spec_path.name).replace(

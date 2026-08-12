@@ -1,0 +1,8 @@
+{
+  "name": "theorem-dependency-graph-layout",
+  "private": true,
+  "description": "Pinned JavaScript runtime dependency for ELK graph layout",
+  "dependencies": {
+    "elkjs": "0.12.0"
+  }
+}
