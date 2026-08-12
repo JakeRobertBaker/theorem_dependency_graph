@@ -1,5 +1,6 @@
 /build/
 /.venv/
 /node_modules/
+/companion_to_analysis.md
 __pycache__/
 *.py[cod]
