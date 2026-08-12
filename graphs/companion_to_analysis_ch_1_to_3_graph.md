@@ -94,9 +94,17 @@ has a supremum.
 
 # Mean value inequality {#MVI}
 
-(Theorem 1.42.) Let $U$ be the open interval $(\alpha, \beta)$ on the real line
-$\mathbb{R}$. Suppose that $K \geq 0$ and that $a,b \in U$ with $b>a$. If
-$f:U\to\mathbb{R}$ is differentiable with $f'(t)\leq K$ for all $t\in U$, then
+If,
+
+
+\begin{itemize}
+  \item $U = (\alpha, \beta) \subset \mathbb{R}$
+  \item $a,b \in U : \ b > a$
+  \item $f:U\to\mathbb{R}$ is differentiable with $f'(t)\leq K$ for all $t\in U$
+\end{itemize}
+
+Then,
+
 $f(b)-f(a)\leq(b-a)K$.
 
 # Fundamental axiom of analysis {#FA}

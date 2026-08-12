@@ -7,6 +7,11 @@ label renderer. The default automatic backend uses ELK Layered for node
 placement, ports, labelled edge routing, and cubic splines; a fixed-coordinate
 manual backend remains available for graphs that need exact art direction.
 
+Before ELK runs, LaTeX measures every theorem box using its actual text and
+TikZ style. ELK therefore routes against the dimensions that will appear in the
+SVG, including statements containing lists or display mathematics; authors do
+not need to estimate a new node height after editing theorem text.
+
 The Companion to Analysis graph is defined in
 `graphs/companion_to_analysis_ch_1_to_3_graph.md`. ELK lays out the complete
 edge superset once, then the renderer hides edges that do not belong to a
@@ -23,9 +28,10 @@ npm ci
 uv sync
 ```
 
-Automatic layout requires Node.js. The SVG build also requires `latexmk`,
-`dvisvgm`, and the TeX packages `pgf` and `standalone`. With TeX Live in user
-mode, the packages can be installed with:
+Automatic layout requires Node.js, and accurate node measurement requires
+`latexmk` plus the TeX package `pgf`. SVG builds additionally require `dvisvgm`
+and the `standalone` package. With TeX Live in user mode, the packages can be
+installed with:
 
 ```bash
 tlmgr init-usertree
@@ -131,8 +137,12 @@ Every increasing sequence bounded above tends to a limit.
 Partitions are useful semantic ordering hints: in a downward graph, lower
 partition numbers appear earlier. They do not prescribe coordinates. Other ELK
 Layered options can be passed through with a node's `layout_options` mapping. A
-node can override the default layout box with `size: [width, height]`; increase
-it when its TikZ text needs more room.
+node can override the default minimum layout box with `size: [width, height]`.
+LaTeX measurement automatically enlarges either dimension when the rendered
+content needs more room. First-level LaTeX lists use compact spacing and a
+smaller left margin by default so theorem statements remain browser-friendly.
+When `--tex-only` is used on a machine without `latexmk`, the declared minimum
+sizes are used as a fallback.
 
 With `label_placement = "elk"`, edge-label boxes participate in ELK layout and
 reserve routing space. Use `"overlay"` for dense browser diagrams: ELK still

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -13,16 +15,110 @@ from theorem_dependency_graph.layout import EdgeGeometry, GraphGeometry, compute
 from theorem_dependency_graph.model import EdgeSpec, GraphSpec, NodeSpec, load_spec
 
 
-DOCUMENT_TEMPLATE = r"""\documentclass[tikz,border=2pt]{standalone}
-\usepackage[T1]{fontenc}
+TEX_PACKAGES = r"""\usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
 \usepackage[dvipsnames]{xcolor}
 \usetikzlibrary{arrows.meta}
+% Compact first-level lists inside theorem boxes without requiring enumitem.
+\setlength{\leftmargini}{1.35em}
+\makeatletter
+\def\@listi{\leftmargin\leftmargini
+  \topsep 2pt plus 1pt minus 1pt
+  \parsep 0pt
+  \itemsep 1pt plus .5pt
+  \partopsep 0pt}
+\makeatother
+"""
+
+
+DOCUMENT_TEMPLATE = r"""\documentclass[tikz,border=2pt]{standalone}
+__TEX_PACKAGES__
 \begin{document}
 % Generated from __SOURCE_NAME__ by theorem-dependency-graph.
 __TIKZ_CODE__\end{document}
 """
+
+
+MEASUREMENT_TEMPLATE = r"""\documentclass{article}
+\usepackage{tikz}
+__TEX_PACKAGES__
+\pagestyle{empty}
+\newsavebox{\tdgmeasurebox}
+\begin{document}
+__MEASUREMENTS__
+\null
+\end{document}
+"""
+
+
+_MEASUREMENT = re.compile(
+    r"TDG-NODE-(?P<index>\d+)-(?P<dimension>WIDTH|HEIGHT)=(?P<value>[0-9.]+)pt"
+)
+_TEX_POINTS_PER_CM = 72.27 / 2.54
+
+
+def _node_content(node: NodeSpec) -> str:
+    return rf"\textbf{{{node.title}}}\par\medskip {node.statement}"
+
+
+def _measurement_document(spec: GraphSpec) -> str:
+    commands = []
+    for index, node in enumerate(spec.nodes):
+        commands.append(
+            rf"""\setbox\tdgmeasurebox=\hbox{{%
+\begin{{tikzpicture}}[{spec.tikz_options}]
+\node[{_join_options(spec.node_options, node.options)}] at (0,0)
+  {{{_node_content(node)}}};
+\end{{tikzpicture}}}}
+\typeout{{TDG-NODE-{index}-WIDTH=\the\wd\tdgmeasurebox}}
+\typeout{{TDG-NODE-{index}-HEIGHT=\the\dimexpr\ht\tdgmeasurebox+\dp\tdgmeasurebox\relax}}"""
+        )
+    return (
+        MEASUREMENT_TEMPLATE.replace("__TEX_PACKAGES__", TEX_PACKAGES)
+        .replace("__MEASUREMENTS__", "\n".join(commands))
+    )
+
+
+def _measure_nodes(spec: GraphSpec, latexmk: str) -> GraphSpec:
+    """Typeset nodes once and enlarge ELK boxes to their true TikZ dimensions."""
+    with tempfile.TemporaryDirectory(prefix="theorem-graph-measure-") as temp_name:
+        temp_dir = Path(temp_name)
+        source = temp_dir / "measure.tex"
+        source.write_text(_measurement_document(spec), encoding="utf-8")
+        _run(
+            [
+                latexmk,
+                "-dvi",
+                "-halt-on-error",
+                "-interaction=nonstopmode",
+                source.name,
+            ],
+            cwd=temp_dir,
+        )
+        log = source.with_suffix(".log").read_text(encoding="utf-8", errors="replace")
+
+    measured: dict[int, dict[str, float]] = {}
+    for match in _MEASUREMENT.finditer(log):
+        measured.setdefault(int(match["index"]), {})[match["dimension"]] = (
+            float(match["value"]) / _TEX_POINTS_PER_CM
+        )
+    if len(measured) != len(spec.nodes) or any(
+        set(dimensions) != {"WIDTH", "HEIGHT"} for dimensions in measured.values()
+    ):
+        raise RuntimeError("LaTeX did not report dimensions for every theorem node")
+
+    nodes = tuple(
+        replace(
+            node,
+            size=(
+                max(node.size[0], measured[index]["WIDTH"]),
+                max(node.size[1], measured[index]["HEIGHT"]),
+            ),
+        )
+        for index, node in enumerate(spec.nodes)
+    )
+    return replace(spec, nodes=nodes)
 
 
 def _join_options(*values: str) -> str:
@@ -106,11 +202,10 @@ def build_picture(
                 )
 
     for node in spec.nodes:
-        content = rf"\textbf{{{node.title}}}\par\medskip {node.statement}"
         picture.node(
             geometry.nodes[node.identifier].center,
             options=_join_options(spec.node_options, node.options),
-            text=content,
+            text=_node_content(node),
         )
     return picture
 
@@ -149,16 +244,21 @@ def render_graph(
     if unknown:
         raise ValueError(f"unknown variants: {', '.join(sorted(unknown))}")
 
-    latexmk = _require_command("latexmk") if not tex_only else ""
+    # TeX knows the real height of paragraphs, lists, and display mathematics.
+    # Keep --tex-only usable without TeX, but measure whenever it is available.
+    latexmk = _require_command("latexmk") if not tex_only else shutil.which("latexmk")
     dvisvgm = _require_command("dvisvgm") if not tex_only else ""
-    geometry = compute_layout(spec)
+    layout_spec = _measure_nodes(spec, latexmk) if latexmk else spec
+    geometry = compute_layout(layout_spec)
     outputs: list[Path] = []
     for variant in selected:
-        picture = build_picture(spec, variant, geometry)
+        picture = build_picture(layout_spec, variant, geometry)
         stem = f"{spec.name}-{variant}"
         tex_path = output_dir / f"{stem}.tex"
-        document = DOCUMENT_TEMPLATE.replace("__SOURCE_NAME__", spec_path.name).replace(
-            "__TIKZ_CODE__", picture.code()
+        document = (
+            DOCUMENT_TEMPLATE.replace("__TEX_PACKAGES__", TEX_PACKAGES)
+            .replace("__SOURCE_NAME__", spec_path.name)
+            .replace("__TIKZ_CODE__", picture.code())
         )
         tex_path.write_text(document, encoding="utf-8")
         outputs.append(tex_path)

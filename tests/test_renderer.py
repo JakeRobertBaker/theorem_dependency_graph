@@ -3,7 +3,13 @@ import tempfile
 import unittest
 
 from theorem_dependency_graph.layout import compute_layout
-from theorem_dependency_graph.renderer import build_picture, load_spec, render_graph
+from theorem_dependency_graph.renderer import (
+    _measure_nodes,
+    _require_command,
+    build_picture,
+    load_spec,
+    render_graph,
+)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +65,7 @@ class RendererTests(unittest.TestCase):
         self.assertNotEqual(forward.points[-1], reverse.points[0])
 
     def test_overlay_labels_avoid_theorem_nodes(self) -> None:
-        spec = load_spec(SPEC_PATH)
+        spec = _measure_nodes(load_spec(SPEC_PATH), _require_command("latexmk"))
         geometry = compute_layout(spec)
 
         for edge, edge_geometry in zip(spec.edges, geometry.edges, strict=True):
@@ -78,6 +84,14 @@ class RendererTests(unittest.TestCase):
                     or y - height / 2 >= node.center[1] + node.size[1] / 2
                 )
                 self.assertTrue(separated, f"{edge.source} -> {edge.target}")
+
+    def test_latex_measurement_enlarges_nodes_for_tall_content(self) -> None:
+        spec = load_spec(SPEC_PATH)
+        measured = _measure_nodes(spec, _require_command("latexmk"))
+
+        self.assertEqual(measured.nodes[0].size, spec.nodes[0].size)
+        self.assertGreater(measured.nodes[1].size[1], spec.nodes[1].size[1])
+        self.assertEqual(measured.nodes[1].size[0], spec.nodes[1].size[0])
 
     def test_manual_backend_remains_available(self) -> None:
         source = """
