@@ -14,7 +14,7 @@ layout:
   edge_routing: SPLINES
   spline_mode: CONSERVATIVE_SOFT
   label_placement: overlay
-  node_size: [7.5, 3.8]
+  node_size: [10.0, 3.8]
   padding: 1.2
   node_spacing: 2.2
   layer_spacing: 2.0
@@ -27,7 +27,7 @@ layout:
 styles:
   node: >-
     draw=MidnightBlue, very thick, rounded corners=3pt, fill=blue!4,
-    text width=6.8cm, minimum height=3.6cm, inner sep=8pt, align=left,
+    text width=9.3cm, minimum height=3.6cm, inner sep=8pt, align=left,
     font=\normalsize
   edge: >-
     -{Latex[length=3mm,width=2mm]}, very thick, draw=MidnightBlue
