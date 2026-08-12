@@ -76,6 +76,7 @@ routing = "elk"
 [layout]
 direction = "DOWN"       # DOWN, RIGHT, UP, or LEFT
 edge_routing = "SPLINES" # SPLINES, ORTHOGONAL, or POLYLINE
+label_placement = "elk"   # "overlay" gives a more compact canvas
 node_size = [7.5, 3.8]    # centimetres; keep in sync with the TikZ node style
 node_spacing = 2.2
 layer_spacing = 3.0
@@ -102,6 +103,13 @@ partition numbers appear earlier. They do not prescribe coordinates. Other ELK
 Layered options can be passed through in the same way. A node can override the
 default layout box with `size = [width, height]`; increase it when its TikZ text
 needs more room.
+
+With `label_placement = "elk"`, edge-label boxes participate in ELK layout and
+reserve routing space. Use `"overlay"` for dense browser diagrams: ELK still
+calculates every route, then the renderer samples those paths and places labels
+on collision-free portions without widening the graph for label lanes. The
+overlay collision pass considers the full edge set, so variant geometry remains
+identical.
 
 For fully manual layout, use `layout = "manual"`, `routing = "manual"`, provide
 `graph.bounds` and a `position` for every node, then use edge `start_offset`,

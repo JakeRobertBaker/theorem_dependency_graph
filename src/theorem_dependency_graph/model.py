@@ -26,6 +26,7 @@ class LayoutSpec:
     direction: str
     edge_routing: str
     spline_mode: str
+    label_placement: str
     units_per_cm: float
     label_char_width: float
     label_line_height: float
@@ -144,6 +145,7 @@ def load_spec(path: Path) -> GraphSpec:
         direction=str(layout_data.get("direction", "DOWN")).upper(),
         edge_routing=str(layout_data.get("edge_routing", "SPLINES")).upper(),
         spline_mode=str(layout_data.get("spline_mode", "CONSERVATIVE_SOFT")).upper(),
+        label_placement=str(layout_data.get("label_placement", "elk")).lower(),
         units_per_cm=float(layout_data.get("units_per_cm", 72 / 2.54)),
         label_char_width=float(layout_data.get("label_char_width", 0.14)),
         label_line_height=float(layout_data.get("label_line_height", 0.42)),
@@ -155,6 +157,8 @@ def load_spec(path: Path) -> GraphSpec:
     )
     if layout.units_per_cm <= 0:
         raise ValueError("layout.units_per_cm must be positive")
+    if layout.label_placement not in {"elk", "overlay"}:
+        raise ValueError("layout.label_placement must be 'elk' or 'overlay'")
 
     nodes: list[NodeSpec] = []
     identifiers: set[str] = set()

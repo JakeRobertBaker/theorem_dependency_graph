@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+from math import hypot
 from pathlib import Path
 import shutil
 import subprocess
@@ -119,7 +120,7 @@ def _elk_input(spec: GraphSpec) -> dict[str, object]:
             "targets": [edge.target],
             "layoutOptions": edge.layout_options or {},
         }
-        if edge.label:
+        if edge.label and spec.layout.label_placement == "elk":
             label_size = _estimate_label_size(spec, edge.label)
             raw_edge["labels"] = [
                 {
@@ -167,6 +168,116 @@ def _run_elk(graph: dict[str, object]) -> dict[str, object]:
     if result.returncode != 0:
         raise RuntimeError(f"ELK layout failed:\n{result.stderr}")
     return json.loads(result.stdout)
+
+
+def _cubic_point(points: tuple[Point, ...], index: int, t: float) -> Point:
+    """Evaluate one cubic spline segment."""
+    p0, p1, p2, p3 = points[index : index + 4]
+    inverse = 1 - t
+    return (
+        inverse**3 * p0[0]
+        + 3 * inverse**2 * t * p1[0]
+        + 3 * inverse * t**2 * p2[0]
+        + t**3 * p3[0],
+        inverse**3 * p0[1]
+        + 3 * inverse**2 * t * p1[1]
+        + 3 * inverse * t**2 * p2[1]
+        + t**3 * p3[1],
+    )
+
+
+def _path_samples(points: tuple[Point, ...], spline: bool) -> list[Point]:
+    """Sample a polyline or cubic spline densely enough for label placement."""
+    samples: list[Point] = []
+    if spline:
+        for index in range(0, len(points) - 1, 3):
+            segment = [_cubic_point(points, index, step / 20) for step in range(21)]
+            samples.extend(segment if not samples else segment[1:])
+    else:
+        samples.extend(points)
+    return samples
+
+
+def _point_at_fraction(samples: list[Point], fraction: float) -> Point:
+    """Interpolate a point at an arc-length fraction of sampled geometry."""
+
+    lengths = [
+        hypot(second[0] - first[0], second[1] - first[1])
+        for first, second in zip(samples, samples[1:])
+    ]
+    target = sum(lengths) * fraction
+    travelled = 0.0
+    for first, second, length in zip(samples, samples[1:], lengths):
+        if travelled + length >= target and length:
+            ratio = (target - travelled) / length
+            return (
+                first[0] + ratio * (second[0] - first[0]),
+                first[1] + ratio * (second[1] - first[1]),
+            )
+        travelled += length
+    return samples[-1]
+
+
+def _overlap_area(
+    first: tuple[float, float, float, float],
+    second: tuple[float, float, float, float],
+) -> float:
+    width = max(0.0, min(first[2], second[2]) - max(first[0], second[0]))
+    height = max(0.0, min(first[3], second[3]) - max(first[1], second[1]))
+    return width * height
+
+
+def _place_overlay_labels(
+    spec: GraphSpec,
+    nodes: dict[str, NodeGeometry],
+    edges: list[EdgeGeometry],
+) -> list[EdgeGeometry]:
+    """Place labels on their paths while avoiding nodes and earlier labels."""
+    node_boxes = []
+    clearance = 0.15
+    for node in nodes.values():
+        half_width = node.size[0] / 2 + clearance
+        half_height = node.size[1] / 2 + clearance
+        node_boxes.append(
+            (
+                node.center[0] - half_width,
+                node.center[1] - half_height,
+                node.center[0] + half_width,
+                node.center[1] + half_height,
+            )
+        )
+
+    placed_boxes: list[tuple[float, float, float, float]] = []
+    placed_edges: list[EdgeGeometry] = []
+    fractions = sorted(
+        (step / 20 for step in range(2, 19)), key=lambda value: abs(value - 0.5)
+    )
+    for edge, geometry in zip(spec.edges, edges, strict=True):
+        if not edge.label:
+            placed_edges.append(geometry)
+            continue
+        label_width, label_height = _estimate_label_size(spec, edge.label)
+        samples = _path_samples(geometry.points, geometry.spline)
+        candidates = []
+        for fraction in fractions:
+            center = _point_at_fraction(samples, fraction)
+            box = (
+                center[0] - label_width / 2,
+                center[1] - label_height / 2,
+                center[0] + label_width / 2,
+                center[1] + label_height / 2,
+            )
+            node_overlap = sum(_overlap_area(box, node) for node in node_boxes)
+            label_overlap = sum(_overlap_area(box, label) for label in placed_boxes)
+            score = node_overlap * 1_000_000 + label_overlap * 100_000
+            score += abs(fraction - 0.5)
+            candidates.append((score, center, box))
+        _, label_center, label_box = min(candidates, key=lambda candidate: candidate[0])
+        placed_boxes.append(label_box)
+        placed_edges.append(
+            EdgeGeometry(geometry.points, label_center, geometry.spline)
+        )
+    return placed_edges
 
 
 def _elk_layout(spec: GraphSpec) -> GraphGeometry:
@@ -231,12 +342,28 @@ def _elk_layout(spec: GraphSpec) -> GraphGeometry:
             )
         edges.append(EdgeGeometry(points, label_center, spline))
 
+    if spec.layout.label_placement == "overlay":
+        edges = _place_overlay_labels(spec, nodes, edges)
+
+    x_min = -width / (2 * unit)
+    y_min = -height / (2 * unit)
+    x_max = width / (2 * unit)
+    y_max = height / (2 * unit)
+    for edge, geometry in zip(spec.edges, edges, strict=True):
+        if geometry.label_center is None:
+            continue
+        label_width, label_height = _estimate_label_size(spec, edge.label)
+        x_min = min(x_min, geometry.label_center[0] - label_width / 2)
+        y_min = min(y_min, geometry.label_center[1] - label_height / 2)
+        x_max = max(x_max, geometry.label_center[0] + label_width / 2)
+        y_max = max(y_max, geometry.label_center[1] + label_height / 2)
+
     return GraphGeometry(
         bounds=(
-            -width / (2 * unit),
-            -height / (2 * unit),
-            width / (2 * unit),
-            height / (2 * unit),
+            x_min,
+            y_min,
+            x_max,
+            y_max,
         ),
         nodes=nodes,
         edges=tuple(edges),

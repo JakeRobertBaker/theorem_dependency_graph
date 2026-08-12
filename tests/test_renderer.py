@@ -41,6 +41,27 @@ class RendererTests(unittest.TestCase):
         self.assertNotEqual(forward.points[0], reverse.points[-1])
         self.assertNotEqual(forward.points[-1], reverse.points[0])
 
+    def test_overlay_labels_avoid_theorem_nodes(self) -> None:
+        spec = load_spec(SPEC_PATH)
+        geometry = compute_layout(spec)
+
+        for edge, edge_geometry in zip(spec.edges, geometry.edges, strict=True):
+            self.assertIsNotNone(edge_geometry.label_center, edge.label)
+            x, y = edge_geometry.label_center
+            lines = edge.label.split(r"\\")
+            width = max(map(len, lines)) * spec.layout.label_char_width
+            width += 2 * spec.layout.label_padding[0]
+            height = len(lines) * spec.layout.label_line_height
+            height += 2 * spec.layout.label_padding[1]
+            for node in geometry.nodes.values():
+                separated = (
+                    x + width / 2 <= node.center[0] - node.size[0] / 2
+                    or x - width / 2 >= node.center[0] + node.size[0] / 2
+                    or y + height / 2 <= node.center[1] - node.size[1] / 2
+                    or y - height / 2 >= node.center[1] + node.size[1] / 2
+                )
+                self.assertTrue(separated, f"{edge.source} -> {edge.target}")
+
     def test_manual_backend_remains_available(self) -> None:
         source = """
 [graph]
