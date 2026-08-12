@@ -97,7 +97,12 @@ has a supremum.
 If,
 
 
-\begin{itemize}
+\begin{itemize}[
+  noitemsep,
+  topsep=1pt,
+  leftmargin=1.25em,
+  labelsep=0.4em
+]
   \item $U = (\alpha, \beta) \subset \mathbb{R}$
   \item $a,b \in U : \ b > a$
   \item $f:U\to\mathbb{R}$ is differentiable with $f'(t)\leq K$ for all $t\in U$

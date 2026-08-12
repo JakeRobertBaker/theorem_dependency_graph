@@ -29,13 +29,13 @@ uv sync
 ```
 
 Automatic layout requires Node.js, and accurate node measurement requires
-`latexmk` plus the TeX package `pgf`. SVG builds additionally require `dvisvgm`
-and the `standalone` package. With TeX Live in user mode, the packages can be
-installed with:
+`latexmk` plus the TeX packages `pgf` and `enumitem`. SVG builds additionally
+require `dvisvgm` and the `standalone` package. With TeX Live in user mode, the
+packages can be installed with:
 
 ```bash
 tlmgr init-usertree
-tlmgr --usermode install pgf standalone
+tlmgr --usermode install pgf standalone enumitem
 ```
 
 Render every variant to the default `build/` directory:
@@ -141,6 +141,15 @@ node can override the default minimum layout box with `size: [width, height]`.
 LaTeX measurement automatically enlarges either dimension when the rendered
 content needs more room. First-level LaTeX lists use compact spacing and a
 smaller left margin by default so theorem statements remain browser-friendly.
+The `enumitem` package is available inside statements for local control:
+
+```latex
+\begin{itemize}[noitemsep, topsep=1pt, leftmargin=1.25em, labelsep=0.4em]
+  \item First hypothesis
+  \item Second hypothesis
+\end{itemize}
+```
+
 When `--tex-only` is used on a machine without `latexmk`, the declared minimum
 sizes are used as a fallback.
 

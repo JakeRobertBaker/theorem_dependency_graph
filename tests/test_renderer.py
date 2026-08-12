@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 import unittest
@@ -87,11 +88,20 @@ class RendererTests(unittest.TestCase):
 
     def test_latex_measurement_enlarges_nodes_for_tall_content(self) -> None:
         spec = load_spec(SPEC_PATH)
-        measured = _measure_nodes(spec, _require_command("latexmk"))
+        tall_statement = (
+            r"\begin{itemize}"
+            + "".join(rf"\item Hypothesis {index}." for index in range(12))
+            + r"\end{itemize}"
+        )
+        tall_node = replace(spec.nodes[0], statement=tall_statement)
+        tall_spec = replace(spec, nodes=(tall_node, *spec.nodes[1:]))
+        measured = _measure_nodes(tall_spec, _require_command("latexmk"))
 
-        self.assertEqual(measured.nodes[0].size, spec.nodes[0].size)
-        self.assertGreater(measured.nodes[1].size[1], spec.nodes[1].size[1])
-        self.assertEqual(measured.nodes[1].size[0], spec.nodes[1].size[0])
+        self.assertGreater(measured.nodes[0].size[1], tall_node.size[1])
+        self.assertEqual(measured.nodes[0].size[0], tall_node.size[0])
+        # MVI's local enumitem options keep its three hypotheses compact enough
+        # to fit the configured minimum height.
+        self.assertEqual(measured.nodes[1].size, spec.nodes[1].size)
 
     def test_manual_backend_remains_available(self) -> None:
         source = """
@@ -212,6 +222,7 @@ A statement.
             for output in outputs:
                 self.assertTrue(output.exists())
                 self.assertIn(r"\documentclass[tikz", output.read_text())
+                self.assertIn(r"\usepackage{enumitem}", output.read_text())
 
 
 if __name__ == "__main__":

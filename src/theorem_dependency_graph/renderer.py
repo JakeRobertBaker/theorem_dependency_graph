@@ -18,17 +18,17 @@ from theorem_dependency_graph.model import EdgeSpec, GraphSpec, NodeSpec, load_s
 TEX_PACKAGES = r"""\usepackage[T1]{fontenc}
 \usepackage{lmodern}
 \usepackage{amsmath,amssymb}
+\usepackage{enumitem}
 \usepackage[dvipsnames]{xcolor}
 \usetikzlibrary{arrows.meta}
-% Compact first-level lists inside theorem boxes without requiring enumitem.
-\setlength{\leftmargini}{1.35em}
-\makeatletter
-\def\@listi{\leftmargin\leftmargini
-  \topsep 2pt plus 1pt minus 1pt
-  \parsep 0pt
-  \itemsep 1pt plus .5pt
-  \partopsep 0pt}
-\makeatother
+% Compact, readable defaults; theorem Markdown can override these per list.
+\setlist[itemize,1]{
+  leftmargin=1.35em,
+  topsep=2pt plus 1pt minus 1pt,
+  parsep=0pt,
+  itemsep=1pt plus .5pt,
+  partopsep=0pt
+}
 """
 
 
