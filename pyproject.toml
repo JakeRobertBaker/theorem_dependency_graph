@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Render reusable theorem dependency graph specifications with TikZ"
 requires-python = ">=3.13"
 dependencies = [
+    "pyyaml>=6.0.2",
     "tikz-python>=0.0.6",
 ]
 

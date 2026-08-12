@@ -7,10 +7,27 @@ from theorem_dependency_graph.renderer import build_picture, load_spec, render_g
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC_PATH = ROOT / "graphs" / "companion_to_analysis.toml"
+SPEC_PATH = ROOT / "graphs" / "companion_to_analysis_ch_1_to_3_graph.md"
 
 
 class RendererTests(unittest.TestCase):
+    def test_markdown_headings_supply_node_content_and_order(self) -> None:
+        spec = load_spec(SPEC_PATH)
+
+        self.assertEqual(
+            [node.identifier for node in spec.nodes], ["SUP", "MVI", "FA", "IVT"]
+        )
+        self.assertEqual(spec.nodes[0].title, "Supremum principle")
+        self.assertIn("then $A$ has a supremum.", spec.nodes[0].statement)
+        self.assertNotIn("\n", spec.nodes[0].statement)
+        self.assertEqual(
+            spec.nodes[0].layout_options,
+            {"elk.partitioning.partition": 0},
+        )
+        self.assertEqual(
+            spec.edges[0].label, r"Theorem 3.7\\Exercises 3.9 or 3.10"
+        )
+
     def test_variants_share_nodes_and_bounds_but_have_different_edges(self) -> None:
         spec = load_spec(SPEC_PATH)
         geometry = compute_layout(spec)
@@ -97,6 +114,82 @@ end_offset = [-0.5, 0]
         self.assertEqual(geometry.bounds, (-2.0, -2.0, 2.0, 2.0))
         self.assertEqual(geometry.nodes["a"].center, (-1.0, 0.0))
         self.assertEqual(geometry.edges[0].points, ((-0.5, 0.0), (0.5, 0.0)))
+
+    def test_markdown_and_toml_build_the_same_model(self) -> None:
+        toml_source = """
+[graph]
+name = "equivalent"
+variants = ["all"]
+bounds = [-2, -2, 2, 2]
+
+[[nodes]]
+id = "a"
+position = [-1, 0]
+title = "Theorem A"
+statement = '''For every $x$, there is a $y$.'''
+
+[[nodes]]
+id = "b"
+position = [1, 0]
+title = "Theorem B"
+statement = '''Every $y$ has the desired property.'''
+
+[[edges]]
+source = "a"
+target = "b"
+label = '''Lemma 1\\\\Theorem 2'''
+"""
+        markdown_source = """---
+schema: theorem-dependency-graph/v1
+graph:
+  name: equivalent
+  variants: [all]
+  bounds: [-2, -2, 2, 2]
+nodes:
+  a:
+    position: [-1, 0]
+  b:
+    position: [1, 0]
+edges:
+  - source: a
+    target: b
+    label: [Lemma 1, Theorem 2]
+---
+
+# Theorem A {#a}
+
+For every $x$, there is a $y$.
+
+# Theorem B {#b}
+
+Every $y$ has the desired property.
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            toml_path = root / "graph.toml"
+            markdown_path = root / "graph.md"
+            toml_path.write_text(toml_source)
+            markdown_path.write_text(markdown_source)
+
+            self.assertEqual(load_spec(toml_path), load_spec(markdown_path))
+
+    def test_markdown_heading_requires_a_stable_id(self) -> None:
+        source = """---
+schema: theorem-dependency-graph/v1
+graph:
+  variants: [all]
+  bounds: [-1, -1, 1, 1]
+---
+
+# Missing ID
+
+A statement.
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "invalid.md"
+            path.write_text(source)
+            with self.assertRaisesRegex(ValueError, "stable-id"):
+                load_spec(path)
 
     def test_tex_only_writes_both_standalone_documents(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

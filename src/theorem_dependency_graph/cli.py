@@ -10,9 +10,11 @@ from theorem_dependency_graph.renderer import render_graph
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Render a TOML theorem dependency graph with TikZ."
+        description="Render a Markdown/YAML or TOML theorem graph with TikZ."
     )
-    parser.add_argument("spec", type=Path, help="path to the TOML graph specification")
+    parser.add_argument(
+        "spec", type=Path, help="path to a Markdown/YAML or TOML graph specification"
+    )
     parser.add_argument(
         "--output-dir",
         type=Path,

@@ -1,16 +1,27 @@
-"""TOML schema and validated graph specification models."""
+"""Input formats and validated theorem dependency graph models."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import tomllib
 from typing import Any
+
+import yaml
 
 
 Point = tuple[float, float]
 OptionValue = str | bool | int | float
 LayoutOptions = dict[str, OptionValue]
+
+MARKDOWN_SCHEMA = "theorem-dependency-graph/v1"
+_FRONT_MATTER_DELIMITER = re.compile(r"^---\s*$")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_H1 = re.compile(r"^ {0,3}#(?!#)(?:\s|$)")
+_NODE_HEADING = re.compile(
+    r"^ {0,3}#(?!#)\s+(.+?)\s+\{#([A-Za-z0-9][A-Za-z0-9_.:-]*)\}\s*$"
+)
 
 
 @dataclass(frozen=True)
@@ -84,7 +95,7 @@ def _options(value: Any, context: str) -> LayoutOptions:
     if value is None:
         return {}
     if not isinstance(value, dict):
-        raise ValueError(f"{context} must be a TOML table")
+        raise ValueError(f"{context} must be a mapping")
     options: LayoutOptions = {}
     for key, option in value.items():
         if not isinstance(option, (str, bool, int, float)):
@@ -93,14 +104,168 @@ def _options(value: Any, context: str) -> LayoutOptions:
     return options
 
 
-def load_spec(path: Path) -> GraphSpec:
-    """Load and validate a TOML graph specification."""
+def _load_toml(path: Path) -> dict[str, Any]:
     with path.open("rb") as file:
-        data = tomllib.load(file)
+        return tomllib.load(file)
 
-    graph = data.get("graph", {})
-    styles = data.get("styles", {})
-    layout_data = data.get("layout", {})
+
+def _mapping(value: Any, context: str) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{context} must be a mapping")
+    return value
+
+
+def _front_matter(text: str, path: Path) -> tuple[dict[str, Any], list[str]]:
+    lines = text.splitlines()
+    if not lines or not _FRONT_MATTER_DELIMITER.fullmatch(lines[0]):
+        raise ValueError(f"{path.name} must begin with YAML front matter (`---`)")
+    closing = next(
+        (
+            index
+            for index, line in enumerate(lines[1:], start=1)
+            if _FRONT_MATTER_DELIMITER.fullmatch(line)
+        ),
+        None,
+    )
+    if closing is None:
+        raise ValueError(f"{path.name} has unclosed YAML front matter")
+    try:
+        data = yaml.safe_load("\n".join(lines[1:closing])) or {}
+    except yaml.YAMLError as error:
+        raise ValueError(f"invalid YAML front matter in {path.name}: {error}") from error
+    if not isinstance(data, dict):
+        raise ValueError(f"YAML front matter in {path.name} must be a mapping")
+    return data, lines[closing + 1 :]
+
+
+def _markdown_sections(lines: list[str], path: Path) -> list[tuple[str, str, str]]:
+    headings: list[tuple[int, str, str]] = []
+    fence: tuple[str, int] | None = None
+    for index, line in enumerate(lines):
+        fence_match = _FENCE.match(line) if fence is None else None
+        if fence_match is not None:
+            marker = fence_match.group(1)
+            fence = marker[0], len(marker)
+            continue
+        if fence is not None:
+            closing = rf"^ {{0,3}}{re.escape(fence[0])}{{{fence[1]},}}[ \t]*$"
+            if re.fullmatch(closing, line):
+                fence = None
+            continue
+        heading = _NODE_HEADING.fullmatch(line)
+        if heading:
+            headings.append((index, heading.group(2), heading.group(1).strip()))
+        elif _H1.match(line):
+            raise ValueError(
+                f"{path.name}:{index + 1}: level-one headings must use "
+                "`# Theorem name {#stable-id}`"
+            )
+
+    if not headings:
+        raise ValueError(f"{path.name} must contain at least one theorem heading")
+    if any(line.strip() for line in lines[: headings[0][0]]):
+        raise ValueError(
+            f"{path.name} contains content before its first theorem heading"
+        )
+
+    sections: list[tuple[str, str, str]] = []
+    identifiers: set[str] = set()
+    for position, (line_index, identifier, title) in enumerate(headings):
+        if identifier in identifiers:
+            raise ValueError(f"duplicate node id: {identifier}")
+        identifiers.add(identifier)
+        end = headings[position + 1][0] if position + 1 < len(headings) else len(lines)
+        statement = "\n".join(lines[line_index + 1 : end]).strip()
+        if not statement:
+            raise ValueError(f"node {identifier!r} must have a theorem statement")
+        paragraphs = re.split(r"\n\s*\n", statement)
+        statement = "\n\n".join(
+            re.sub(r"\s*\n\s*", " ", paragraph) for paragraph in paragraphs
+        )
+        sections.append((identifier, title, statement))
+    return sections
+
+
+def _load_markdown(path: Path) -> dict[str, Any]:
+    data, body = _front_matter(path.read_text(encoding="utf-8"), path)
+    schema = data.pop("schema", None)
+    if schema != MARKDOWN_SCHEMA:
+        raise ValueError(
+            f"{path.name} must declare `schema: {MARKDOWN_SCHEMA}`"
+        )
+
+    raw_node_metadata = data.get("nodes", {}) or {}
+    if not isinstance(raw_node_metadata, dict):
+        raise ValueError("nodes must be a mapping keyed by heading ID")
+    sections = _markdown_sections(body, path)
+    section_ids = {identifier for identifier, _, _ in sections}
+    unknown_metadata = set(str(key) for key in raw_node_metadata).difference(
+        section_ids
+    )
+    if unknown_metadata:
+        names = ", ".join(sorted(unknown_metadata))
+        raise ValueError(f"node metadata has no matching heading: {names}")
+
+    nodes: list[dict[str, Any]] = []
+    for identifier, title, statement in sections:
+        metadata = raw_node_metadata.get(identifier, {}) or {}
+        if not isinstance(metadata, dict):
+            raise ValueError(f"nodes.{identifier} must be a mapping")
+        metadata = dict(metadata)
+        reserved = {"id", "title", "statement"}.intersection(metadata)
+        if reserved:
+            names = ", ".join(sorted(reserved))
+            raise ValueError(f"nodes.{identifier} cannot override: {names}")
+        partition = metadata.pop("partition", None)
+        if partition is not None:
+            if not isinstance(partition, int) or isinstance(partition, bool):
+                raise ValueError(f"nodes.{identifier}.partition must be an integer")
+            layout_options = dict(
+                _mapping(
+                    metadata.get("layout_options"),
+                    f"nodes.{identifier}.layout_options",
+                )
+            )
+            partition_key = "elk.partitioning.partition"
+            if partition_key in layout_options:
+                raise ValueError(
+                    f"nodes.{identifier} sets both partition and {partition_key}"
+                )
+            layout_options[partition_key] = partition
+            metadata["layout_options"] = layout_options
+        nodes.append(
+            {
+                "id": identifier,
+                "title": title,
+                "statement": statement,
+                **metadata,
+            }
+        )
+    data["nodes"] = nodes
+    return data
+
+
+def _edge_label(value: Any, context: str) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, list):
+        if not all(isinstance(line, str) for line in value):
+            raise ValueError(f"{context} list entries must be strings")
+        return r"\\".join(line.strip() for line in value)
+    if not isinstance(value, str):
+        raise ValueError(f"{context} must be a string or list of strings")
+    lines = [line.strip() for line in value.splitlines() if line.strip()]
+    return r"\\".join(lines)
+
+
+def _spec_from_data(data: dict[str, Any], path: Path) -> GraphSpec:
+    """Validate a format-neutral mapping and build the canonical graph model."""
+
+    graph = _mapping(data.get("graph"), "graph")
+    styles = _mapping(data.get("styles"), "styles")
+    layout_data = _mapping(data.get("layout"), "layout")
     variants = tuple(str(value) for value in graph.get("variants", ()))
     if not variants or len(set(variants)) != len(variants):
         raise ValueError("graph.variants must contain unique variant names")
@@ -162,7 +327,12 @@ def load_spec(path: Path) -> GraphSpec:
 
     nodes: list[NodeSpec] = []
     identifiers: set[str] = set()
-    for index, raw_node in enumerate(data.get("nodes", ())):
+    raw_nodes = data.get("nodes", ())
+    if not isinstance(raw_nodes, (list, tuple)):
+        raise ValueError("nodes must be a list")
+    for index, raw_node in enumerate(raw_nodes):
+        if not isinstance(raw_node, dict):
+            raise ValueError(f"nodes[{index}] must be a mapping")
         identifier = str(raw_node["id"])
         if identifier in identifiers:
             raise ValueError(f"duplicate node id: {identifier}")
@@ -199,7 +369,12 @@ def load_spec(path: Path) -> GraphSpec:
         raise ValueError("a graph must contain at least one node")
 
     edges: list[EdgeSpec] = []
-    for index, raw_edge in enumerate(data.get("edges", ())):
+    raw_edges = data.get("edges", ())
+    if not isinstance(raw_edges, (list, tuple)):
+        raise ValueError("edges must be a list")
+    for index, raw_edge in enumerate(raw_edges):
+        if not isinstance(raw_edge, dict):
+            raise ValueError(f"edges[{index}] must be a mapping")
         source = str(raw_edge["source"])
         target = str(raw_edge["target"])
         if source not in identifiers or target not in identifiers:
@@ -223,7 +398,9 @@ def load_spec(path: Path) -> GraphSpec:
             EdgeSpec(
                 source=source,
                 target=target,
-                label=str(raw_edge.get("label", "")),
+                label=_edge_label(
+                    raw_edge.get("label", ""), f"edges[{index}].label"
+                ),
                 variants=edge_variants,
                 start_offset=_pair(
                     raw_edge.get("start_offset", [0, 0]),
@@ -256,3 +433,17 @@ def load_spec(path: Path) -> GraphSpec:
         nodes=tuple(nodes),
         edges=tuple(edges),
     )
+
+
+def load_spec(path: Path) -> GraphSpec:
+    """Load and validate a TOML or Markdown/YAML graph specification."""
+    suffix = path.suffix.lower()
+    if suffix == ".toml":
+        data = _load_toml(path)
+    elif suffix in {".md", ".markdown"}:
+        data = _load_markdown(path)
+    else:
+        raise ValueError(
+            f"unsupported graph format {path.suffix!r}; use .toml, .md, or .markdown"
+        )
+    return _spec_from_data(data, path)
